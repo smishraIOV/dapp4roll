@@ -1,0 +1,14 @@
+# OS files
+.DS_Store
+
+# Environment variables
+.env
+
+# Foundry
+contracts/cache/
+contracts/out/
+contracts/broadcast/
+
+# Frontend
+frontend/dist/
+
