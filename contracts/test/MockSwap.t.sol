@@ -27,4 +27,9 @@ contract MockSwapTest is Test {
         swap.swap0For1(10 ether, (out * 99) / 100);
         assertGt(tokenHigh.balanceOf(address(this)), highBefore);
     }
+
+    function test_checkPush0() public {
+        uint256 val = swap.checkPush0();
+        assertEq(val, 0);
+    }
 }

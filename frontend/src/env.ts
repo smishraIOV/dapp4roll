@@ -45,6 +45,9 @@ export const env = {
   l2TokenA: reqAddr('VITE_L2_TOKEN_A'),
   l2TokenB: reqAddr('VITE_L2_TOKEN_B'),
   mockSwap: reqAddr('VITE_MOCK_SWAP'),
-  minGasLimit: BigInt(reqInt('VITE_MIN_GAS_LIMIT', 200_000)),
-  l2WithdrawGasLimit: BigInt(reqInt('VITE_L2_WITHDRAW_GAS_LIMIT', 200_000)),
+  disputeGameFactory: reqAddr('VITE_DISPUTE_GAME_FACTORY', '0xdFb33107588bb5f1459294F04D36c93CAD6c837b'),
+  anchorStateRegistry: reqAddr('VITE_ANCHOR_STATE_REGISTRY', '0x5538Ac736E000A65C675425f97E5fDa5A9B40556'),
+  minGasLimit: BigInt(reqInt('VITE_MIN_GAS_LIMIT', 350_000)),
+  l2WithdrawGasLimit: BigInt(reqInt('VITE_L2_WITHDRAW_GAS_LIMIT', 400_000)),
+  withdrawApiUrl: reqUrl('VITE_WITHDRAW_API_URL', 'http://127.0.0.1:3001'),
 }

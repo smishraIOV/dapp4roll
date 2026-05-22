@@ -9,7 +9,7 @@ forge test
 forge build
 ```
 
-**EVM target:** `evm_version = "paris"` in `foundry.toml`. Full explanation (L2 rejects **`PUSH0`**, symptoms, TODO): [../readme.md#important-compile-contracts-for-paris-evm-l2-push0](../readme.md#important-compile-contracts-for-paris-evm-l2-push0).
+**EVM target:** Modern EVM target (defaulting to Cancun in Solidity 0.8.24) with native PUSH0 enabled. Full explanation and testing compatibility: [../readme.md#important-testing-rollup-evm-compatibility-push0](../readme.md#important-testing-rollup-evm-compatibility-push0).
 
 ## Env and scripts
 

@@ -4,6 +4,9 @@
 # Environment variables
 .env
 
+# Node
+node_modules/
+
 # Foundry
 contracts/cache/
 contracts/out/

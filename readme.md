@@ -5,31 +5,27 @@ Small dapp: bridge RBTC and two mock ERC20s **L1 ↔ L2** (OP Stack on Rootstock
 | Component | Path |
 |-----------|------|
 | Contracts (Foundry) | [`contracts/`](contracts/) |
+| Withdrawal API (Node + viem) | [`backend/`](backend/) |
 | UI (Vite + wagmi) | [`frontend/`](frontend/) |
 | Env template | [`.env.example`](.env.example) |
 
-## Important: compile contracts for Paris EVM (L2 / `PUSH0`)
+## Important: Testing Rollup EVM compatibility (PUSH0)
 
-**All Foundry builds in this repo target `evm_version = "paris"`** ([`contracts/foundry.toml`](contracts/foundry.toml)). Do not remove or bump this to `shanghai` / `cancun` without re-testing deploys on your L2.
+**All Foundry builds in this repo target modern EVM specifications (Cancun/Shanghai by default)**. We have explicitly removed the `evm_version = "paris"` pin in [`contracts/foundry.toml`](contracts/foundry.toml) to let Solidity 0.8.24 target modern features and compile with `PUSH0` natively.
 
-### Why
+### PUSH0 Compatibility Verification
 
-Our Rootstock OP Stack **L2 execution layer does not support the Shanghai opcode `PUSH0` (EIP-3855)**. Solidity **0.8.20+** with a post-Shanghai EVM target emits `PUSH0` in bytecode. Forge’s local simulation still succeeds, but on L2 the create transaction fails at runtime.
+To explicitly verify if our L2 OP Stack rollup execution layer supports the `PUSH0` opcode (EIP-3855), we have introduced:
+1. Modern compiler settings in `foundry.toml` that generate `PUSH0` instructions for common zero pushes.
+2. An intentional inline assembly Yul `push0()` instruction inside `MockSwap.sol` (`checkPush0()`).
 
-Typical failure mode (misleading):
-
-- Receipt `status: 0`
+#### Failure mode on unsupported networks:
+If the L2 does not support `PUSH0`, contract deployments or execution of functions referencing it will fail:
+- Deployment receipt `status: 0`
 - `gasUsed` equals the tx gas limit (looks like out-of-gas)
-- `cast estimate --create …` on L2 may report: **`invalid opcode: PUSH0`**
+- `cast estimate --create ...` or execution on L2 may report: **`invalid opcode: PUSH0`**
 
-Fix: keep **`evm_version = "paris"`**, run `forge build`, redeploy (`./deploy-l2-swap.sh`). Do not use contract addresses from failed deploy txs (no code on chain).
-
-### TODO (investigate)
-
-- [ ] Confirm the **exact EVM fork** our L2 node advertises / executes (vs L1), and whether `PUSH0` is the only mismatch or other post-Paris opcodes differ.
-- [ ] Document whether the rollup can be configured to Shanghai+ so we can drop the Paris pin, or if Paris is the long-term target for this stack.
-
-Until then, treat **Paris + no `PUSH0`** as a hard requirement for any contract deployed to this L2.
+If this occurs, you will know the rollup's EVM is still constrained to Paris. If deployments and `checkPush0()` succeed, the L2 successfully supports Shanghai+!
 
 ## Prerequisites
 
@@ -77,17 +73,25 @@ cd contracts
 ./deploy-l2-swap.sh     # MockSwap only; needs L2_TOKEN_A/B in .env
 ```
 
-See [Important: compile contracts for Paris EVM](#important-compile-contracts-for-paris-evm-l2-push0) above. More deploy detail: [`contracts/README.md`](contracts/README.md).
+See [PUSH0 / EVM compatibility](#important-testing-rollup-evm-compatibility-push0) above. More deploy detail: [`contracts/README.md`](contracts/README.md).
 
-### 3. Run the UI
+### 3. Run the withdrawal API + UI
+
+Terminal 1 — builds proofs and encodes L1 txs (no private keys):
+
+```bash
+cd backend && npm install && npm run dev
+```
+
+Terminal 2 — Vite proxies `/rpc/l1`, `/rpc/l2`, and `/api` → backend:
 
 ```bash
 cd frontend && npm install && npm run dev
 ```
 
-Restart the dev server after any `.env` change. Open the URL Vite prints (usually `http://localhost:5173`).
+Restart both after any `.env` change. Open the URL Vite prints (usually `http://localhost:5173`).
 
-The dev server proxies JSON-RPC at `/rpc/l1` and `/rpc/l2` so the browser avoids CORS to localhost nodes.
+Set `VITE_DISPUTE_GAME_FACTORY` and `VITE_ANCHOR_STATE_REGISTRY` from your rollup deploy (`l1.json`); examples are in `.env.example`.
 
 ### 4. Exercise the app (connected as deployer / cow)
 
@@ -98,12 +102,45 @@ The dev server proxies JSON-RPC at `/rpc/l1` and `/rpc/l2` so the browser avoids
 | Add liquidity | L2 | Approve both tokens + add liquidity on `MockSwap` |
 | Swap | L2 | Approve + swap (reserves update on success) |
 | Withdraw RBTC or ERC20 | L2 | Withdraw from L2 (initiates bridge burn) |
+| Complete withdrawal | L1 | **Complete L2 → L1 withdrawal** — prove → resolve claim → resolve game → finalize (wallet signs each step) |
 
 **ERC20 L1 → L2:** wait for the L2 mint (seconds on regtest; depends on your batcher). Refresh L2 token balance before swapping.
 
-**L2 → L1:** the UI only **initiates** withdrawal (`bridgeETHTo` / `bridgeERC20To` on L2 Standard Bridge `0x4200…0010`). Tokens appear on L1 after your rollup’s **prove + finalize** on `OptimismPortal` (not implemented in this PoC). Until then, L1 balances unchanged and L2 tokens are burned.
+**L2 → L1 (ERC20 and native RBTC use the same L1 wizard):**
 
-**Native L2 withdraw:** leave headroom for `gas_limit × gas_price`; empty amount uses max minus `VITE_L2_WITHDRAW_GAS_LIMIT`.
+1. Initiate on L2 (`bridgeERC20To` or `bridgeETHTo` + `msg.value`).
+2. Open **Complete L2 → L1 withdrawal** with the L2 tx hash (auto-filled in localStorage after a successful L2 withdraw).
+3. Use the **same wallet** for L2 initiate and every L1 step (prove / resolve / finalize). The API passes that address as `proofSubmitter`.
+4. When status is **Ready to prove**, sign **1. Prove on L1**.
+5. On PermissionedDisputeGame v2.x (`gameStatus=0` after prove):
+   - **2a. Resolve claim** — after the dispute clock elapses (`maxClockDuration`, often ~300s on regtest; UI enables when the claim is resolvable).
+   - **2b. Resolve game** — only after 2a (root claim resolved).
+6. When status is **Ready to finalize**, sign **3. Finalize on L1** (RBTC unlocks native balance on L1; ERC20 unlocks on L1 bridge).
+
+Your OP stack must run **sequencer + batcher + proposer** so a dispute game exists for the withdrawal L2 block.
+
+The withdrawal API does **not** require Multicall3 on L1 (regtest has none at `0xcA11…`); reads use sequential `eth_call`s. Rootstock L1 RPC often returns revert data as raw hex; the backend handles that when classifying status.
+
+**Wait times:** The **Complete L2 → L1 withdrawal** section shows a **timing table** (config + estimated remaining per stage) loaded from L1 on each status refresh. Values come from your deployed portal and dispute game — not hardcoded.
+
+| Stage | On-chain source |
+|-------|-----------------|
+| Dispute game | Batcher/proposer (no fixed delay) |
+| Resolve claim clock | `maxClockDuration` − `getChallengerDuration(0)` on the game |
+| Proof maturity | `proofMaturityDelaySeconds` after `provenWithdrawals` timestamp |
+| Game finality | `disputeGameFinalityDelaySeconds` after game `resolvedAt` |
+
+To read delays manually, use the **Query delays with cast** list under the table, or [`backend/README.md`](backend/README.md). Example:
+
+```bash
+cast call $VITE_OPTIMISM_PORTAL "proofMaturityDelaySeconds()(uint256)" --rpc-url http://127.0.0.1:4444
+cast call $VITE_OPTIMISM_PORTAL "disputeGameFinalityDelaySeconds()(uint256)" --rpc-url http://127.0.0.1:4444
+cast call <dispute-game> "maxClockDuration()(uint64)" --rpc-url http://127.0.0.1:4444
+```
+
+On regtest, portal delays are often **60s** each; dispute `maxClockDuration` is often **300s**. Mine L1 blocks so timestamps advance.
+
+**Native L2 withdraw:** leave headroom for `gas_limit × gas_price`; empty amount uses max minus `VITE_L2_WITHDRAW_GAS_LIMIT`. L1 finalize gas scales with the withdrawal’s `gasLimit` in the message (see [`backend/README.md`](backend/README.md)).
 
 ### 5. Sanity checks
 
@@ -127,6 +164,8 @@ docker compose up --build
 
 Open `http://localhost:8080`. Default RPC targets `host.docker.internal`; see commented overrides in `.env.example`.
 
+**Note:** Docker currently builds only the **static frontend**. **L2 → L1 completion** still needs the withdrawal API: run `cd backend && npm run dev` on the host (or extend compose) and set `VITE_WITHDRAW_API_URL` to a URL the browser can reach.
+
 ## Test accounts (regtest only)
 
 Never use on mainnet. Set `PRIVATE_KEY` in `.env` for deploy scripts.
@@ -143,30 +182,41 @@ Never use on mainnet. Set `PRIVATE_KEY` in `.env` for deploy scripts.
 | Symptom | Likely cause | Fix |
 |---------|----------------|-----|
 | L1 ERC20 deposit reverts / `call to non-contract address 0x0` | L1 bridge **impl** in `.env` | Use bridge **proxy**; restart `npm run dev` |
-| `MockSwap` deploy `status: 0`, `gasUsed == gasLimit` | L2 rejects **`PUSH0`** in bytecode — see [Paris EVM section](#important-compile-contracts-for-paris-evm-l2-push0) | `evm_version = "paris"` in `foundry.toml`; `forge build`; redeploy |
+| `MockSwap` deploy `status: 0`, `gasUsed == gasLimit` | L2 rejects **`PUSH0`** in bytecode — see [PUSH0 section](#important-testing-rollup-evm-compatibility-push0) | `evm_version = "paris"` in `foundry.toml`; `forge build`; redeploy |
 | `cast code` on swap ≈ 3 bytes | Wrong or failed deploy address | Run `./deploy-l2-swap.sh`; update `VITE_MOCK_SWAP` |
 | `CreateCollision` on `./deploy-l2.sh` | L2 tokens already exist | `./deploy-l2-swap.sh` only |
 | Swap / liquidity txs succeed but pool empty | `VITE_MOCK_SWAP` points at old chain | Redeploy swap; update `.env` |
 | UI cannot read chain / CORS errors | Browser → RPC directly | Use `npm run dev` (Vite proxy), not raw RPC in browser for reads |
-| L2 withdraw OK but no L1 tokens | Normal until prove/finalize | Complete withdrawal on L1 via your rollup tooling |
+| L2 withdraw OK but no L1 tokens | Not finalized on L1 yet | Use **Complete L2 → L1 withdrawal**; ensure `backend` is running |
+| Withdrawal API errors / failed to fetch | Backend down or wrong portal/DGF env | `cd backend && npm run dev`; check `VITE_*` portal + DGF addresses |
+| Status **ready-to-prove** after prove on L1 | Stale backend or wrong `proofSubmitter` | Restart backend; connect the same wallet used to prove; refresh status |
+| **Waiting…** with `gameStatus=0` for a long time | Dispute clock or resolve steps not done | Enable **2a** when ready, then **2b**; not only a passive wait |
+| **2a** and **2b** both clickable at once | Old UI build | Pull latest frontend: **2b** only after **2a** (root `resolvedSubgames[0]`) |
+| `resolveClaim` reverts on L1 | `ClockNotExpired` | Wait for `maxClockDuration`; keep L1 producing blocks |
 
 ## Reference: cast (optional)
 
-L1 native deposit:
+L1 native deposit (use `VITE_OPTIMISM_PORTAL` from `.env`):
 
 ```bash
-cast send 0xbD6Fb5bDD8399F5Ab048D85Ae9f0FF81c1259a06 \
+cast send $VITE_OPTIMISM_PORTAL \
   --legacy --value 0.001ether \
   --private-key <PK> --rpc-url http://127.0.0.1:4444
 ```
 
-L2 native withdraw (initiate only):
+L2 native withdraw — initiate only (`VITE_L2_STANDARD_BRIDGE`, `VITE_MIN_GAS_LIMIT`):
 
 ```bash
-cast send 0x4200000000000000000000000000000000000010 \
-  "bridgeETHTo(address,uint32,bytes)" <recipient> 200000 0x \
-  --value <amount-wei> --gas-limit 200000 \
+cast send $VITE_L2_STANDARD_BRIDGE \
+  "bridgeETHTo(address,uint32,bytes)" <recipient> $VITE_MIN_GAS_LIMIT 0x \
+  --value <amount-wei> --gas-limit $VITE_L2_WITHDRAW_GAS_LIMIT \
   --legacy --private-key <PK> --rpc-url http://127.0.0.1:8545
 ```
 
-Replace portal/bridge addresses with values from your `optimism_rollupConfig` if they differ.
+Withdrawal status (backend must be running):
+
+```bash
+curl -s "http://127.0.0.1:3001/withdrawals/<l2-tx-hash>/status?proofSubmitter=<your-address>" | jq .
+```
+
+Replace portal/bridge addresses with values from your `optimism_rollupConfig` / `l1.json` if they differ from `.env.example`.

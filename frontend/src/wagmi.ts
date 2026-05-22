@@ -8,7 +8,7 @@ const l2Rpc = browserL2Rpc()
 
 export const l1Chain = defineChain({
   id: env.l1ChainId,
-  name: 'Rootstock L1 (regtest)',
+  name: 'Rootstock L1',
   nativeCurrency: { name: 'RBTC', symbol: 'RBTC', decimals: 18 },
   rpcUrls: { default: { http: [l1Rpc] } },
 })
@@ -23,6 +23,7 @@ export const l2Chain = defineChain({
 export const wagmiConfig = createConfig({
   chains: [l1Chain, l2Chain],
   connectors: [injected()],
+  batch: { multicall: false },
   transports: {
     [l1Chain.id]: http(l1Rpc),
     [l2Chain.id]: http(l2Rpc),

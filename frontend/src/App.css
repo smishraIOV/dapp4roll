@@ -120,3 +120,48 @@ code {
 footer {
   margin-top: 2rem;
 }
+
+.timing-block {
+  margin-top: 0.85rem;
+}
+
+.timing-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  margin-top: 0.5rem;
+}
+
+.timing-table th,
+.timing-table td {
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid #242d3a;
+}
+
+.timing-table th {
+  color: #9aa3ad;
+  font-weight: 600;
+}
+
+.timing-active td {
+  color: #fbbf24;
+}
+
+.timing-done td {
+  color: #4ade80;
+}
+
+.timing-cast {
+  margin-top: 0.5rem;
+}
+
+.cast-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.75rem;
+}
+
+.cast-list li {
+  margin-bottom: 0.35rem;
+}

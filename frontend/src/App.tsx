@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   useAccount,
   useBalance,
@@ -18,6 +18,8 @@ import { l1Chain, l2Chain, wagmiConfig } from './wagmi'
 import { env, L1_STANDARD_BRIDGE_IMPL } from './env'
 import { sortedPairTokens } from './pair'
 import { erc20Abi, l1StandardBridgeAbi, l2StandardBridgeAbi, mockSwapAbi } from './abis'
+import { LAST_L2_WITHDRAW_TX_KEY } from './withdrawalApi'
+import { WithdrawComplete } from './WithdrawComplete'
 import './App.css'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -43,9 +45,16 @@ export default function App() {
 
   const { sendTransactionAsync, isPending: sendingNative } = useSendTransaction()
   const { writeContractAsync, data: writeHash, isPending: writing, reset: resetWrite } = useWriteContract()
-  const { isLoading: confirming, isSuccess: confirmed, isError: confirmError } = useWaitForTransactionReceipt({
-    hash: writeHash,
-  })
+  const { isLoading: confirming, isSuccess: confirmed, isError: confirmError, data: writeReceipt } =
+    useWaitForTransactionReceipt({
+      hash: writeHash,
+    })
+
+  useEffect(() => {
+    if (confirmed && writeHash && writeReceipt?.chainId === l2Chain.id) {
+      localStorage.setItem(LAST_L2_WITHDRAW_TX_KEY, writeHash)
+    }
+  }, [confirmed, writeHash, writeReceipt?.chainId])
 
   const [depositEth, setDepositEth] = useState('0.01')
   const [withdrawEth, setWithdrawEth] = useState('')
@@ -407,6 +416,8 @@ export default function App() {
           </button>
         </div>
       </Section>
+
+      <WithdrawComplete />
 
       <Section title="L2 swap (MockSwap)">
         {!swapOk && <p className="warn">Set VITE_MOCK_SWAP after DeployL2.</p>}
